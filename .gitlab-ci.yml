@@ -1,0 +1,74 @@
+# GitLab CI/CD Pipeline Configuration
+# Build and push Docker images to GitLab Container Registry
+# Author: Erol Guney <erol.guney@avalara.com>
+
+stages:
+  - docker
+
+variables:
+  # Docker configuration
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: "/certs"
+  # Node.js and pnpm versions
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10"
+  # Image configuration
+  IMAGE_BASE_NAME: $CI_REGISTRY_IMAGE
+  IMAGE_TAG: $CI_COMMIT_SHORT_SHA
+
+services:
+  - docker:24-dind
+
+# Global before_script to install pnpm and dependencies
+before_script:
+  - corepack enable
+  - corepack prepare pnpm@${PNPM_VERSION} --activate
+  - pnpm config set store-dir .pnpm-store
+
+# Cache pnpm store for faster builds
+cache:
+  paths:
+    - .pnpm-store/
+
+# Build and push Docker image using repository's build process
+docker-build:
+  stage: docker
+  image: node:${NODE_VERSION}
+  tags:
+    - dev
+  before_script:
+    # Setup pnpm
+    - corepack enable
+    - corepack prepare pnpm@${PNPM_VERSION} --activate
+    - pnpm config set store-dir .pnpm-store
+    # Install dependencies
+    - pnpm install --frozen-lockfile
+    # Login to GitLab Container Registry
+    - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY
+  script:
+    # Use repository's Docker build process
+    - pnpm run build:docker
+    # Tag the built image for GitLab registry
+    - docker tag n8nio/n8n:local $IMAGE_BASE_NAME:$IMAGE_TAG
+    - docker tag n8nio/n8n:local $IMAGE_BASE_NAME:latest
+    # Push the images to GitLab Container Registry
+    - docker push $IMAGE_BASE_NAME:$IMAGE_TAG
+    - docker push $IMAGE_BASE_NAME:latest
+  after_script:
+    # Logout from registry
+    - docker logout $CI_REGISTRY
+  rules:
+    # Run on main branch, develop branch, and tags
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_TAG
+      variables:
+        IMAGE_TAG: $CI_COMMIT_TAG
+    # Run on merge requests but don't push latest tag
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      variables:
+        IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID
+      script:
+        - pnpm run build:docker
+        - docker tag n8nio/n8n:local $IMAGE_BASE_NAME:$IMAGE_TAG
+        - docker push $IMAGE_BASE_NAME:$IMAGE_TAG
