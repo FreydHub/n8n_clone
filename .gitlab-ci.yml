@@ -86,7 +86,6 @@ docker-build-multiplatform:
     - |
       docker buildx build \
         --platform $PLATFORMS \
-        --build-arg TARGETPLATFORM=$PLATFORMS \
         --build-arg N8N_VERSION=$CI_COMMIT_SHORT_SHA \
         --build-arg N8N_RELEASE_TYPE=release \
         -f docker/images/n8n/Dockerfile \
@@ -133,7 +132,6 @@ docker-build-mr:
     - |
       docker buildx build \
         --platform $PLATFORMS \
-        --build-arg TARGETPLATFORM=$PLATFORMS \
         --build-arg N8N_VERSION=mr-$CI_MERGE_REQUEST_IID \
         --build-arg N8N_RELEASE_TYPE=dev \
         -f docker/images/n8n/Dockerfile \
