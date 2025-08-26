@@ -11,6 +11,9 @@ variables:
   # Docker configuration
   DOCKER_DRIVER: overlay2
   DOCKER_TLS_CERTDIR: "/certs"
+  DOCKER_HOST: tcp://docker:2376
+  DOCKER_TLS_VERIFY: 1
+  DOCKER_CERT_PATH: "$DOCKER_TLS_CERTDIR/client"
   DOCKER_BUILDKIT: 1
   # Node.js and pnpm versions
   NODE_VERSION: "22"
@@ -68,6 +71,9 @@ docker-build-multiplatform:
   needs:
     - build-n8n
   before_script:
+    # Wait for Docker daemon to be ready
+    - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 1; done
+    - echo "Docker daemon is ready"
     # Enable Docker BuildKit and setup buildx
     - docker info
     - docker buildx create --use --driver docker-container --name builder
@@ -110,6 +116,9 @@ docker-build-mr:
   variables:
     IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID
   before_script:
+    # Wait for Docker daemon to be ready
+    - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 1; done
+    - echo "Docker daemon is ready"
     # Enable Docker BuildKit and setup buildx
     - docker info
     - docker buildx create --use --driver docker-container --name builder
