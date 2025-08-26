@@ -98,18 +98,40 @@ docker-build-multiplatform:
     - if: $CI_COMMIT_TAG
       variables:
         IMAGE_TAG: $CI_COMMIT_TAG
-    # Run on merge requests but don't push latest tag
+
+# Build and push Docker images for merge requests
+docker-build-mr:
+  stage: docker
+  image: docker:24
+  tags:
+    - dev
+  needs:
+    - build-n8n
+  variables:
+    IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID
+  before_script:
+    # Enable Docker BuildKit and setup buildx
+    - docker info
+    - docker buildx create --use --driver docker-container --name builder
+    - docker buildx inspect --bootstrap
+    # Login to GitLab Container Registry
+    - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY
+  script:
+    # Build and push multi-platform image for merge request (no latest tag)
+    - |
+      docker buildx build \
+        --platform $PLATFORMS \
+        --build-arg TARGETPLATFORM=$PLATFORMS \
+        --build-arg N8N_VERSION=mr-$CI_MERGE_REQUEST_IID \
+        --build-arg N8N_RELEASE_TYPE=dev \
+        -f docker/images/n8n/Dockerfile \
+        -t $IMAGE_BASE_NAME:$IMAGE_TAG \
+        --push \
+        .
+  after_script:
+    # Cleanup
+    - docker buildx rm builder || true
+    - docker logout $CI_REGISTRY
+  rules:
+    # Run only on merge requests
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      variables:
-        IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID
-      script:
-        - |
-          docker buildx build \
-            --platform $PLATFORMS \
-            --build-arg TARGETPLATFORM=$PLATFORMS \
-            --build-arg N8N_VERSION=mr-$CI_MERGE_REQUEST_IID \
-            --build-arg N8N_RELEASE_TYPE=dev \
-            -f docker/images/n8n/Dockerfile \
-            -t $IMAGE_BASE_NAME:$IMAGE_TAG \
-            --push \
-            .
