@@ -64,7 +64,7 @@ docker-build-multiplatform:
   stage: docker
   image: docker:24
   tags:
-    - dev
+    - aws
   needs:
     - build-n8n
   before_script:
@@ -104,7 +104,7 @@ docker-build-mr:
   stage: docker
   image: docker:24
   tags:
-    - dev
+    - aws
   needs:
     - build-n8n
   variables:
