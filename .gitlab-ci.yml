@@ -29,7 +29,7 @@ build-n8n:
   stage: build
   image: node:${NODE_VERSION}
   tags:
-    - dev
+    - aws
   before_script:
     # Setup pnpm
     - corepack enable
