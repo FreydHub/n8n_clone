@@ -1,38 +1,32 @@
 # GitLab CI/CD Pipeline Configuration
-# Build and push Docker images to GitLab Container Registry
+# Build and push multi-platform Docker images to GitLab Container Registry
+# Supports: linux/amd64, linux/arm64
 # Author: Erol Guney <erol.guney@avalara.com>
 
 stages:
+  - build
   - docker
 
 variables:
   # Docker configuration
   DOCKER_DRIVER: overlay2
   DOCKER_TLS_CERTDIR: "/certs"
+  DOCKER_BUILDKIT: 1
   # Node.js and pnpm versions
   NODE_VERSION: "22"
   PNPM_VERSION: "10"
   # Image configuration
   IMAGE_BASE_NAME: $CI_REGISTRY_IMAGE
   IMAGE_TAG: $CI_COMMIT_SHORT_SHA
+  # Multi-platform build configuration
+  PLATFORMS: "linux/amd64,linux/arm64"
 
 services:
   - docker:24-dind
 
-# Global before_script to install pnpm and dependencies
-before_script:
-  - corepack enable
-  - corepack prepare pnpm@${PNPM_VERSION} --activate
-  - pnpm config set store-dir .pnpm-store
-
-# Cache pnpm store for faster builds
-cache:
-  paths:
-    - .pnpm-store/
-
-# Build and push Docker image using repository's build process
-docker-build:
-  stage: docker
+# Build n8n application (platform-independent)
+build-n8n:
+  stage: build
   image: node:${NODE_VERSION}
   tags:
     - dev
@@ -41,21 +35,61 @@ docker-build:
     - corepack enable
     - corepack prepare pnpm@${PNPM_VERSION} --activate
     - pnpm config set store-dir .pnpm-store
-    # Install dependencies
+  cache:
+    key: 
+      files:
+        - pnpm-lock.yaml
+    paths:
+      - .pnpm-store/
+      - node_modules/
+  script:
+    # Install dependencies and build n8n
     - pnpm install --frozen-lockfile
+    # Use official n8n build process (creates 'compiled' directory)
+    - pnpm run build:deploy
+  artifacts:
+    name: "n8n-compiled-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - compiled/
+    expire_in: 1 hour
+  rules:
+    # Run on main branch, develop branch, tags, and merge requests
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# Build and push multi-platform Docker images
+docker-build-multiplatform:
+  stage: docker
+  image: docker:24
+  tags:
+    - dev
+  needs:
+    - build-n8n
+  before_script:
+    # Enable Docker BuildKit and setup buildx
+    - docker info
+    - docker buildx create --use --driver docker-container --name builder
+    - docker buildx inspect --bootstrap
     # Login to GitLab Container Registry
     - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY
   script:
-    # Use repository's Docker build process
-    - pnpm run build:docker
-    # Tag the built image for GitLab registry
-    - docker tag n8nio/n8n:local $IMAGE_BASE_NAME:$IMAGE_TAG
-    - docker tag n8nio/n8n:local $IMAGE_BASE_NAME:latest
-    # Push the images to GitLab Container Registry
-    - docker push $IMAGE_BASE_NAME:$IMAGE_TAG
-    - docker push $IMAGE_BASE_NAME:latest
+    # Build and push multi-platform image
+    - |
+      docker buildx build \
+        --platform $PLATFORMS \
+        --build-arg TARGETPLATFORM=$PLATFORMS \
+        --build-arg N8N_VERSION=$CI_COMMIT_SHORT_SHA \
+        --build-arg N8N_RELEASE_TYPE=release \
+        -f docker/images/n8n/Dockerfile \
+        -t $IMAGE_BASE_NAME:$IMAGE_TAG \
+        -t $IMAGE_BASE_NAME:latest \
+        --push \
+        .
   after_script:
-    # Logout from registry
+    # Cleanup
+    - docker buildx rm builder || true
     - docker logout $CI_REGISTRY
   rules:
     # Run on main branch, develop branch, and tags
@@ -69,6 +103,13 @@ docker-build:
       variables:
         IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID
       script:
-        - pnpm run build:docker
-        - docker tag n8nio/n8n:local $IMAGE_BASE_NAME:$IMAGE_TAG
-        - docker push $IMAGE_BASE_NAME:$IMAGE_TAG
+        - |
+          docker buildx build \
+            --platform $PLATFORMS \
+            --build-arg TARGETPLATFORM=$PLATFORMS \
+            --build-arg N8N_VERSION=mr-$CI_MERGE_REQUEST_IID \
+            --build-arg N8N_RELEASE_TYPE=dev \
+            -f docker/images/n8n/Dockerfile \
+            -t $IMAGE_BASE_NAME:$IMAGE_TAG \
+            --push \
+            .
