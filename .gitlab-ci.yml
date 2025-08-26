@@ -74,9 +74,10 @@ docker-build-multiplatform:
     # Wait for Docker daemon to be ready
     - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 1; done
     - echo "Docker daemon is ready"
-    # Enable Docker BuildKit and setup buildx
+    # Create Docker context and setup buildx
     - docker info
-    - docker buildx create --use --driver docker-container --name builder
+    - docker context create builder-context --docker "host=tcp://docker:2376,ca=$DOCKER_CERT_PATH/ca.pem,cert=$DOCKER_CERT_PATH/cert.pem,key=$DOCKER_CERT_PATH/key.pem"
+    - docker buildx create --use --driver docker-container --name builder builder-context
     - docker buildx inspect --bootstrap
     # Login to GitLab Container Registry
     - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY
@@ -96,6 +97,7 @@ docker-build-multiplatform:
   after_script:
     # Cleanup
     - docker buildx rm builder || true
+    - docker context rm builder-context || true
     - docker logout $CI_REGISTRY
   rules:
     # Run on main branch, develop branch, and tags
@@ -119,9 +121,10 @@ docker-build-mr:
     # Wait for Docker daemon to be ready
     - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 1; done
     - echo "Docker daemon is ready"
-    # Enable Docker BuildKit and setup buildx
+    # Create Docker context and setup buildx
     - docker info
-    - docker buildx create --use --driver docker-container --name builder
+    - docker context create builder-context --docker "host=tcp://docker:2376,ca=$DOCKER_CERT_PATH/ca.pem,cert=$DOCKER_CERT_PATH/cert.pem,key=$DOCKER_CERT_PATH/key.pem"
+    - docker buildx create --use --driver docker-container --name builder builder-context
     - docker buildx inspect --bootstrap
     # Login to GitLab Container Registry
     - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY
@@ -140,6 +143,7 @@ docker-build-mr:
   after_script:
     # Cleanup
     - docker buildx rm builder || true
+    - docker context rm builder-context || true
     - docker logout $CI_REGISTRY
   rules:
     # Run only on merge requests
