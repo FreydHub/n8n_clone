@@ -73,20 +73,18 @@ docker-build-multiplatform:
   needs:
     - build-n8n
   before_script:
-    # Wait for Docker daemon to be ready
     - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 1; done
     - echo "Docker daemon is ready"
-    # Extract N8N version from package.json
     - export N8N_VERSION=$(grep '"version"' package.json | head -1 | cut -d'"' -f4)
     - export N8N_VERSION_TAG="n8n-${N8N_VERSION}-${PATCH_VERSION}"
-    - echo "N8N Version: $N8N_VERSION"
-    - echo "N8N Version Tag: $N8N_VERSION_TAG"
-    # Create Docker context and setup buildx
+    - echo "N8N Version:" $N8N_VERSION
+    - echo "N8N Version Tag:" $N8N_VERSION_TAG
     - docker info
-    - docker context create builder-context --docker "host=tcp://docker:2376,ca=$DOCKER_CERT_PATH/ca.pem,cert=$DOCKER_CERT_PATH/cert.pem,key=$DOCKER_CERT_PATH/key.pem"
+    - |
+      docker context create builder-context --docker \
+        "host=tcp://docker:2376,ca=$DOCKER_CERT_PATH/ca.pem,cert=$DOCKER_CERT_PATH/cert.pem,key=$DOCKER_CERT_PATH/key.pem"
     - docker buildx create --use --driver docker-container --name builder builder-context
     - docker buildx inspect --bootstrap
-    # Login to GitLab Container Registry
     - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY
   script:
     # Build and push multi-platform image
@@ -125,20 +123,18 @@ docker-build-mr:
   variables:
     IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID
   before_script:
-    # Wait for Docker daemon to be ready
     - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 1; done
     - echo "Docker daemon is ready"
-    # Extract N8N version from package.json
     - export N8N_VERSION=$(grep '"version"' package.json | head -1 | cut -d'"' -f4)
     - export N8N_VERSION_TAG="n8n-${N8N_VERSION}-${PATCH_VERSION}-mr-$CI_MERGE_REQUEST_IID"
-    - echo "N8N Version: $N8N_VERSION"
-    - echo "N8N Version Tag: $N8N_VERSION_TAG"
-    # Create Docker context and setup buildx
+    - echo "N8N Version:" $N8N_VERSION
+    - echo "N8N Version Tag:" $N8N_VERSION_TAG
     - docker info
-    - docker context create builder-context --docker "host=tcp://docker:2376,ca=$DOCKER_CERT_PATH/ca.pem,cert=$DOCKER_CERT_PATH/cert.pem,key=$DOCKER_CERT_PATH/key.pem"
+    - |
+      docker context create builder-context --docker \
+        "host=tcp://docker:2376,ca=$DOCKER_CERT_PATH/ca.pem,cert=$DOCKER_CERT_PATH/cert.pem,key=$DOCKER_CERT_PATH/key.pem"
     - docker buildx create --use --driver docker-container --name builder builder-context
     - docker buildx inspect --bootstrap
-    # Login to GitLab Container Registry
     - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY
   script:
     # Build and push multi-platform image for merge request (no latest tag)
