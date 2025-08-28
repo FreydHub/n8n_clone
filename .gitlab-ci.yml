@@ -22,7 +22,7 @@ variables:
   IMAGE_BASE_NAME: $CI_REGISTRY_IMAGE
   IMAGE_TAG: $CI_COMMIT_SHORT_SHA
   # N8N versioning and patch configuration
-  PATCH_VERSION: "p001"
+  PATCH_VERSION: "p002"
   # Multi-platform build configuration
   PLATFORMS: "linux/amd64,linux/arm64"
 
