@@ -44,7 +44,7 @@ const pageRedirectionHelper = usePageRedirectionHelper();
 const sharedWithProjects = ref([...(props.credential?.sharedWithProjects ?? [])]);
 
 const isSharingEnabled = computed(
-	() => settingsStore.isEnterpriseFeatureEnabled[EnterpriseEditionFeature.Sharing],
+	() => settingsStore.isEnterpriseFeatureEnabled[EnterpriseEditionFeature.Sharing] && !settingsStore.settings.disableSharing,
 );
 const credentialOwnerName = computed(() => {
 	const { name, email } = splitName(props.credential?.homeProject?.name ?? '');

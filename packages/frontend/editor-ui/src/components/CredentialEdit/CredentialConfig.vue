@@ -32,6 +32,7 @@ import GoogleAuthButton from './GoogleAuthButton.vue';
 import OauthButton from './OauthButton.vue';
 import { useAssistantStore } from '@/stores/assistant.store';
 import InlineAskAssistantButton from '@n8n/design-system/components/InlineAskAssistantButton/InlineAskAssistantButton.vue';
+import { useSettingsStore } from '@/stores/settings.store';
 
 type Props = {
 	mode: string;
@@ -74,6 +75,7 @@ const rootStore = useRootStore();
 const uiStore = useUIStore();
 const workflowsStore = useWorkflowsStore();
 const assistantStore = useAssistantStore();
+const settingsStore = useSettingsStore();
 
 const i18n = useI18n();
 const telemetry = useTelemetry();
@@ -333,7 +335,7 @@ watch(showOAuthSuccessBanner, (newValue, oldValue) => {
 				/>
 			</template>
 			<EnterpriseEdition v-else :features="[EnterpriseEditionFeature.Sharing]">
-				<div>
+				<div v-if="!settingsStore.settings.disableSharing">
 					<n8n-info-tip :bold="false">
 						{{
 							i18n.baseText('credentialEdit.credentialEdit.info.sharee', {

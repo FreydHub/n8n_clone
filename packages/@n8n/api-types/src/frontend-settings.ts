@@ -206,6 +206,8 @@ export interface FrontendSettings {
 	/** Backend modules that were initialized during startup. */
 	activeModules: string[];
 	envFeatureFlags: N8nEnvFeatFlags;
+	/** Whether credential sharing is disabled */
+	disableSharing?: boolean;
 }
 
 export type FrontendModuleSettings = {

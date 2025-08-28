@@ -293,17 +293,22 @@ const sidebarItems = computed(() => {
 			label: i18n.baseText('credentialEdit.credentialEdit.connection'),
 			position: 'top',
 		},
-		{
+	];
+
+	// Only add sharing tab if sharing is enabled and not disabled by backend config
+	if (settingsStore.isEnterpriseFeatureEnabled[EnterpriseEditionFeature.Sharing] && !settingsStore.settings.disableSharing) {
+		menuItems.push({
 			id: 'sharing',
 			label: i18n.baseText('credentialEdit.credentialEdit.sharing'),
 			position: 'top',
-		},
-		{
-			id: 'details',
-			label: i18n.baseText('credentialEdit.credentialEdit.details'),
-			position: 'top',
-		},
-	];
+		});
+	}
+
+	menuItems.push({
+		id: 'details',
+		label: i18n.baseText('credentialEdit.credentialEdit.details'),
+		position: 'top',
+	});
 
 	return menuItems;
 });

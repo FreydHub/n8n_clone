@@ -360,6 +360,9 @@ export class FrontendService {
 			workflowDiffs: this.licenseState.isWorkflowDiffsLicensed(),
 		});
 
+		// Set disableSharing flag from global config
+		this.settings.disableSharing = this.globalConfig.credentials.disableSharing;
+
 		if (this.license.isLdapEnabled()) {
 			Object.assign(this.settings.sso.ldap, {
 				loginLabel: getLdapLoginLabel(),
