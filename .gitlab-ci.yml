@@ -9,7 +9,7 @@ stages:
 
 variables:
   # N8N versioning and patch configuration
-  PATCH_VERSION: "p003"
+  PATCH_VERSION: "p004"
   # Multi-platform build configuration
   PLATFORMS: "linux/amd64"
   # Docker configuration
