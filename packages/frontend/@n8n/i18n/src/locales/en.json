@@ -3434,5 +3434,8 @@
 	"workflowDiff.deletedWorkflow.remote": "The workflow doesn't exist on remote",
 	"workflowDiff.newWorkflow": "New workflow",
 	"workflowDiff.newWorkflow.database": "The workflow will be created in the database",
-	"workflowDiff.newWorkflow.remote": "The workflow will be created on remote"
+	"workflowDiff.newWorkflow.remote": "The workflow will be created on remote",
+	"scheduleValidation.tooFrequent": "Schedule is too frequent. Minimum allowed is {minSeconds} seconds (configured).",
+	"scheduleValidation.invalidCron": "Invalid CRON expression",
+	"scheduleValidation.helperText": "Minimum schedule interval is {minSeconds} seconds"
 }

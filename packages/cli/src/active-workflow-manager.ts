@@ -29,6 +29,7 @@ import type {
 	INodeType,
 	WorkflowId,
 } from 'n8n-workflow';
+
 import {
 	Workflow,
 	WorkflowActivationError,
@@ -45,6 +46,7 @@ import {
 	WORKFLOW_REACTIVATE_INITIAL_TIMEOUT,
 	WORKFLOW_REACTIVATE_MAX_TIMEOUT,
 } from '@/constants';
+import { ScheduleValidationService } from 'n8n-core/dist/validation/schedule-validation.service';
 import { executeErrorWorkflow } from '@/execution-lifecycle/execute-error-workflow';
 import { ExecutionService } from '@/executions/execution.service';
 import { ExternalHooks } from '@/external-hooks';
@@ -88,6 +90,7 @@ export class ActiveWorkflowManager {
 		private readonly publisher: Publisher,
 		private readonly workflowsConfig: WorkflowsConfig,
 		private readonly push: Push,
+		private readonly scheduleValidationService: ScheduleValidationService,
 	) {
 		this.logger = this.logger.scoped(['workflow-activation']);
 	}
@@ -594,6 +597,9 @@ export class ActiveWorkflowManager {
 				);
 			}
 
+			// Validate Schedule Trigger intervals before activation
+			this.validateScheduleTriggers(workflow);
+
 			const additionalData = await WorkflowExecuteAdditionalData.getBase();
 
 			if (shouldAddWebhooks) {
@@ -987,5 +993,40 @@ export class ActiveWorkflowManager {
 	 */
 	shouldAddTriggersAndPollers() {
 		return this.instanceSettings.isLeader;
+	}
+
+	/**
+	 * Validate all Schedule Trigger nodes in a workflow against the minimum interval
+	 */
+	private validateScheduleTriggers(workflow: Workflow): void {
+		const scheduleNodes = Object.values(workflow.nodes).filter(
+			(node: INode) => node.type === 'n8n-nodes-base.scheduleTrigger',
+		);
+
+		if (scheduleNodes.length === 0) return;
+
+		for (const node of scheduleNodes) {
+			if (!node.parameters?.rule || typeof node.parameters.rule !== 'object') {
+				continue; // No schedule configured
+			}
+
+			const rule = node.parameters.rule as any;
+			const intervals = rule.interval;
+
+			if (!Array.isArray(intervals)) {
+				continue;
+			}
+
+			for (const interval of intervals) {
+				try {
+					this.scheduleValidationService.validateScheduleInterval(interval);
+				} catch (error) {
+					throw new WorkflowActivationError(`Schedule Trigger "${node.name}": ${error.message}`, {
+						level: 'warning',
+						node,
+					});
+				}
+			}
+		}
 	}
 }
