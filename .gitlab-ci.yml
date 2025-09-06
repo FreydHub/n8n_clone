@@ -4,12 +4,14 @@
 # Author: Erol Guney <erol.guney@avalara.com>
 
 stages:
+  - patch-version
   - build
   - docker
+  - tag
 
 variables:
-  # N8N versioning and patch configuration
-  PATCH_VERSION: "p004"
+  # N8N versioning and patch configuration (will be calculated dynamically)
+  # PATCH_VERSION: "p004"  # Removed - now calculated dynamically
   # Multi-platform build configuration
   PLATFORMS: "linux/amd64"
   # Docker configuration
@@ -29,12 +31,58 @@ variables:
 services:
   - docker:24-dind
 
+# Calculate patch version based on git tags
+calculate-patch-version:
+  stage: patch-version
+  image: alpine:latest
+  tags:
+    - aws
+  before_script:
+    - apk add --no-cache git jq
+  script:
+    - |
+      # Get current version from package.json
+      CURRENT_VERSION=$(jq -r '.version' package.json)
+      echo "Current N8N version: $CURRENT_VERSION"
+      
+      # Find the latest patch tag for this version
+      # Format: v{version}-p{number} (e.g., v1.110.0-p001, v1.110.0-p002)
+      LATEST_TAG=$(git tag -l "v$CURRENT_VERSION-p*" | sort -V | tail -1)
+      
+      if [ -z "$LATEST_TAG" ]; then
+        echo "No existing patch tags found for version $CURRENT_VERSION"
+        echo "Starting with first patch: p001"
+        PATCH_VERSION="p001"
+      else
+        echo "Latest patch tag found: $LATEST_TAG"
+        # Extract patch number and increment
+        # Remove the version prefix and 'p' prefix, then increment
+        PATCH_NUM=$(echo $LATEST_TAG | sed "s/v$CURRENT_VERSION-p//" | awk '{print $1+1}' | awk '{printf "%03d", $1}')
+        PATCH_VERSION="p$PATCH_NUM"
+        echo "Incremented patch version to: $PATCH_VERSION"
+      fi
+      
+      # Export the patch version for other jobs
+      echo "PATCH_VERSION=$PATCH_VERSION" >> patch_version.env
+      echo "Final patch version: $PATCH_VERSION"
+  artifacts:
+    reports:
+      dotenv: patch_version.env
+  rules:
+    # Run on main branch, develop branch, tags, and merge requests
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
 # Build n8n application (platform-independent)
 build-n8n:
   stage: build
   image: node:${NODE_VERSION}
   tags:
     - aws
+  needs:
+    - calculate-patch-version
   before_script:
     # Setup pnpm
     - corepack enable
@@ -72,6 +120,7 @@ docker-build-multiplatform:
     - aws
   needs:
     - build-n8n
+    - calculate-patch-version
   before_script:
     - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 1; done
     - echo "Docker daemon is ready"
@@ -120,6 +169,7 @@ docker-build-mr:
     - aws
   needs:
     - build-n8n
+    - calculate-patch-version
   variables:
     IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID
   before_script:
@@ -156,3 +206,34 @@ docker-build-mr:
   rules:
     # Run only on merge requests
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# Create git tag for successful builds (optional - for tracking patch versions)
+create-patch-tag:
+  stage: tag
+  image: alpine:latest
+  tags:
+    - aws
+  needs:
+    - docker-build-multiplatform
+    - calculate-patch-version
+  before_script:
+    - apk add --no-cache git
+    - git config --global user.email "ci@gitlab.com"
+    - git config --global user.name "GitLab CI"
+  script:
+    - |
+      # Get version info
+      N8N_VERSION=$(jq -r '.version' package.json)
+      TAG_NAME="v$N8N_VERSION-$PATCH_VERSION"
+      
+      echo "Creating tag: $TAG_NAME"
+      
+      # Create and push the tag
+      git tag -a "$TAG_NAME" -m "Patch version $PATCH_VERSION for n8n $N8N_VERSION"
+      git push origin "$TAG_NAME"
+      
+      echo "Successfully created and pushed tag: $TAG_NAME"
+  rules:
+    # Only create tags for main branch and develop branch (not for MRs)
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "develop"
