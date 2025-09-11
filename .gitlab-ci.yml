@@ -2,8 +2,14 @@
 # Build and push multi-platform Docker images to GitLab Container Registry
 # Supports: linux/amd64, linux/arm64
 # Author: Erol Guney <erol.guney@avalara.com>
+#
+# Performance Notes:
+# - Uses registry-based Docker cache for multi-runner environments
+# - Enhanced pnpm caching with package.json key
+# - Optimized for different runners per job
 
 stages:
+  - validate
   - patch-version
   - build
   - docker
@@ -31,6 +37,42 @@ variables:
 services:
   - docker:24-dind
 
+# Verify CI_JOB_TOKEN availability and permissions (runs first for quick feedback)
+verify-ci-token:
+  stage: validate
+  image: alpine:latest
+  tags:
+    - aws
+  before_script:
+    - apk add --no-cache git
+  script:
+    - |
+      echo "=== Authentication Check ==="
+      
+      # Try PROJECT_ACCESS_TOKEN first (more reliable)
+      if [ -n "$PROJECT_ACCESS_TOKEN" ]; then
+        echo "✅ PROJECT_ACCESS_TOKEN is configured"
+        echo "Testing push permissions..."
+        if git push https://gitlab-ci-token:${PROJECT_ACCESS_TOKEN}@scm.platform.avalara.io/raas/n8n-io/n8n-code-base.git HEAD:refs/heads/test-auth 2>&1; then
+          echo "✅ PROJECT_ACCESS_TOKEN works - pipeline will proceed"
+          git push https://gitlab-ci-token:${PROJECT_ACCESS_TOKEN}@scm.platform.avalara.io/raas/n8n-io/n8n-code-base.git --delete test-auth 2>/dev/null || true
+        else
+          echo "❌ PROJECT_ACCESS_TOKEN failed - check token permissions"
+          exit 1
+        fi
+      else
+        echo "❌ PROJECT_ACCESS_TOKEN not found"
+        echo "Create one at: Settings → Access Tokens"
+        echo "Scope: write_repository"
+        echo "Add as CI variable: PROJECT_ACCESS_TOKEN"
+        exit 1
+      fi
+  rules:
+    # Run on all branches for debugging
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
 # Calculate patch version based on git tags
 calculate-patch-version:
   stage: patch-version
@@ -44,6 +86,10 @@ calculate-patch-version:
       # Get current version from package.json
       CURRENT_VERSION=$(jq -r '.version' package.json)
       echo "Current N8N version: $CURRENT_VERSION"
+      
+      # Fetch all tags to ensure we have the complete list
+      echo "Fetching all tags..."
+      git fetch --tags
       
       # Find the latest patch tag for this version
       # Format: v{version}-p{number} (e.g., v1.110.0-p001, v1.110.0-p002)
@@ -81,8 +127,20 @@ build-n8n:
   image: node:${NODE_VERSION}
   tags:
     - aws
+  variables:
+    # Try to use the same runner for better cache performance
+    GIT_STRATEGY: clone
   needs:
     - calculate-patch-version
+  parallel:
+    matrix:
+      - NODE_VERSION: ["22"]
+  timeout: 30m
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
   before_script:
     # Setup pnpm
     - corepack enable
@@ -92,12 +150,15 @@ build-n8n:
     key: 
       files:
         - pnpm-lock.yaml
+        - package.json
     paths:
       - .pnpm-store/
       - node_modules/
+      - packages/*/node_modules/
+    policy: pull-push
   script:
-    # Install dependencies and build n8n
-    - pnpm install --frozen-lockfile
+    # Install dependencies and build n8n with optimizations
+    - pnpm install --frozen-lockfile --prefer-offline
     # Use official n8n build process (creates 'compiled' directory)
     - pnpm run build:deploy
   artifacts:
@@ -129,11 +190,17 @@ docker-build-multiplatform:
     - echo "N8N Version:" $N8N_VERSION
     - echo "N8N Version Tag:" $N8N_VERSION_TAG
     - docker info
+    # Optimize Docker buildx setup - reuse existing builder if available
     - |
-      docker context create builder-context --docker \
-        "host=tcp://docker:2376,ca=$DOCKER_CERT_PATH/ca.pem,cert=$DOCKER_CERT_PATH/cert.pem,key=$DOCKER_CERT_PATH/key.pem"
-    - docker buildx create --use --driver docker-container --name builder builder-context
-    - docker buildx inspect --bootstrap
+      if ! docker buildx ls | grep -q builder; then
+        docker context create builder-context --docker \
+          "host=tcp://docker:2376,ca=$DOCKER_CERT_PATH/ca.pem,cert=$DOCKER_CERT_PATH/cert.pem,key=$DOCKER_CERT_PATH/key.pem"
+        docker buildx create --use --driver docker-container --name builder builder-context
+        docker buildx inspect --bootstrap
+      else
+        echo "Builder already exists, reusing..."
+        docker buildx use builder
+      fi
     - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $CI_REGISTRY
   script:
     # Build and push multi-platform image
@@ -142,6 +209,8 @@ docker-build-multiplatform:
         --platform $PLATFORMS \
         --build-arg N8N_VERSION=$CI_COMMIT_SHORT_SHA \
         --build-arg N8N_RELEASE_TYPE=release \
+        --cache-from type=registry,ref=$CI_REGISTRY_IMAGE:buildcache \
+        --cache-to type=registry,ref=$CI_REGISTRY_IMAGE:buildcache,mode=max \
         -f docker/images/n8n/Dockerfile \
         -t $IMAGE_BASE_NAME:$IMAGE_TAG \
         -t $IMAGE_BASE_NAME:$N8N_VERSION_TAG \
@@ -149,7 +218,7 @@ docker-build-multiplatform:
         --push \
         .
   after_script:
-    # Cleanup
+    # Cleanup (registry cache is automatically shared)
     - docker buildx rm builder || true
     - docker context rm builder-context || true
     - docker logout $CI_REGISTRY
@@ -207,7 +276,7 @@ docker-build-mr:
     # Run only on merge requests
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
-# Create git tag for successful builds (optional - for tracking patch versions)
+# Create git tag for successful builds
 create-patch-tag:
   stage: tag
   image: alpine:latest
@@ -222,11 +291,40 @@ create-patch-tag:
     - git config --global user.name "GitLab CI"
   script:
     - |
+      # Check if CI_JOB_TOKEN is available
+      if [ -z "$CI_JOB_TOKEN" ]; then
+        echo "ERROR: CI_JOB_TOKEN is not available"
+        echo "This might be due to:"
+        echo "1. GitLab version doesn't support CI_JOB_TOKEN"
+        echo "2. Project settings don't allow CI_JOB_TOKEN"
+        echo "3. Runner configuration issues"
+        exit 1
+      else
+        echo "✅ CI_JOB_TOKEN is available (length: ${#CI_JOB_TOKEN})"
+      fi
+      
       # Get version info
       N8N_VERSION=$(jq -r '.version' package.json)
       TAG_NAME="v$N8N_VERSION-$PATCH_VERSION"
       
       echo "Creating tag: $TAG_NAME"
+      
+      # Configure git to use PROJECT_ACCESS_TOKEN for authentication
+      echo "Using PROJECT_ACCESS_TOKEN for authentication"
+      git remote set-url origin https://gitlab-ci-token:${PROJECT_ACCESS_TOKEN}@scm.platform.avalara.io/raas/n8n-io/n8n-code-base.git
+      
+      # Test the authentication by checking remote
+      echo "Testing git authentication..."
+      if git ls-remote origin HEAD >/dev/null 2>&1; then
+        echo "✅ Git authentication successful"
+      else
+        echo "❌ Git authentication failed"
+        echo "This might be due to:"
+        echo "1. CI_JOB_TOKEN doesn't have push permissions"
+        echo "2. Project settings restrict CI_JOB_TOKEN scope"
+        echo "3. Repository URL is incorrect"
+        exit 1
+      fi
       
       # Create and push the tag
       git tag -a "$TAG_NAME" -m "Patch version $PATCH_VERSION for n8n $N8N_VERSION"
