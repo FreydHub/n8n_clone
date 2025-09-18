@@ -4,17 +4,24 @@ import type { useNDVStore } from '@/stores/ndv.store';
 import type { CompletionResult } from '@codemirror/autocomplete';
 import { createTestingPinia } from '@pinia/testing';
 import { faker } from '@faker-js/faker';
-import { waitFor, within } from '@testing-library/vue';
+import { fireEvent, waitFor, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import type { useNodeTypesStore } from '@/stores/nodeTypes.store';
 import { useSettingsStore } from '@/stores/settings.store';
-import { cleanupAppModals, createAppModals, mockedStore } from '@/__tests__/utils';
+import { mockedStore } from '@/__tests__/utils';
 import { createEventBus } from '@n8n/utils/event-bus';
-import { createMockEnterpriseSettings } from '@/__tests__/mocks';
+import {
+	createTestExpressionLocalResolveContext,
+	createMockEnterpriseSettings,
+	createTestNode,
+	createTestWorkflowObject,
+	createTestNodeProperties,
+} from '@/__tests__/mocks';
 import { useWorkflowsStore } from '@/stores/workflows.store';
-import type { INodeParameterResourceLocator } from 'n8n-workflow';
+import { NodeConnectionTypes, type INodeParameterResourceLocator } from 'n8n-workflow';
 import type { IWorkflowDb, WorkflowListResource } from '@/Interface';
 import { mock } from 'vitest-mock-extended';
+import { ExpressionLocalResolveContextSymbol } from '@/constants';
 
 function getNdvStateMock(): Partial<ReturnType<typeof useNDVStore>> {
 	return {
@@ -34,6 +41,8 @@ function getNdvStateMock(): Partial<ReturnType<typeof useNDVStore>> {
 		expressionOutputItemIndex: 0,
 		isTableHoverOnboarded: false,
 		setHighlightDraggables: vi.fn(),
+		setNDVPanelDataIsEmpty: vi.fn(),
+		setNDVBranchIndex: vi.fn(),
 	};
 }
 
@@ -51,7 +60,6 @@ beforeEach(() => {
 	mockNdvState = getNdvStateMock();
 	mockNodeTypesState = getNodeTypesStateMock();
 	mockCompletionResult = {};
-	createAppModals();
 });
 
 vi.mock('@/stores/ndv.store', () => {
@@ -112,17 +120,17 @@ describe('ParameterInput.vue', () => {
 			expressionOutputItemIndex: 0,
 			isTableHoverOnboarded: false,
 			setHighlightDraggables: vi.fn(),
+			setNDVPanelDataIsEmpty: vi.fn(),
+			setNDVBranchIndex: vi.fn(),
 		};
 		mockNodeTypesState = {
 			allNodeTypes: [],
 			getNodeType: vi.fn().mockReturnValue(null),
 		};
-		createAppModals();
 		settingsStore.settings.enterprise = createMockEnterpriseSettings();
 	});
 
 	afterEach(() => {
-		cleanupAppModals();
 		vi.clearAllMocks();
 	});
 
@@ -221,7 +229,9 @@ describe('ParameterInput.vue', () => {
 
 		await userEvent.click(options[1]);
 
-		expect(emitted('update')).toContainEqual([expect.objectContaining({ value: 1 })]);
+		await waitFor(() =>
+			expect(emitted('update')).toContainEqual([expect.objectContaining({ value: 1 })]),
+		);
 	});
 
 	test('should render a string parameter', async () => {
@@ -241,7 +251,9 @@ describe('ParameterInput.vue', () => {
 
 		await userEvent.type(input, 'foo');
 
-		expect(emitted('update')).toContainEqual([expect.objectContaining({ value: 'foo' })]);
+		await waitFor(() =>
+			expect(emitted('update')).toContainEqual([expect.objectContaining({ value: 'foo' })]),
+		);
 	});
 
 	describe('paste events', () => {
@@ -269,17 +281,23 @@ describe('ParameterInput.vue', () => {
 			await userEvent.click(input);
 
 			await paste(input, 'foo');
-			expect(emitted('update')).toContainEqual([expect.objectContaining({ value: 'foo' })]);
+			await waitFor(() =>
+				expect(emitted('update')).toContainEqual([expect.objectContaining({ value: 'foo' })]),
+			);
 
 			await paste(input, '={{ $json.foo }}');
-			expect(emitted('update')).toContainEqual([
-				expect.objectContaining({ value: '={{ $json.foo }}' }),
-			]);
+			await waitFor(() =>
+				expect(emitted('update')).toContainEqual([
+					expect.objectContaining({ value: '={{ $json.foo }}' }),
+				]),
+			);
 
 			await paste(input, '=flDvzj%y1nP');
-			expect(emitted('update')).toContainEqual([
-				expect.objectContaining({ value: '==flDvzj%y1nP' }),
-			]);
+			await waitFor(() =>
+				expect(emitted('update')).toContainEqual([
+					expect.objectContaining({ value: '==flDvzj%y1nP' }),
+				]),
+			);
 		});
 
 		test('should handle pasting an expression into a number parameter', async () => {
@@ -299,9 +317,11 @@ describe('ParameterInput.vue', () => {
 			await userEvent.click(input);
 
 			await paste(input, '{{ $json.foo }}');
-			expect(emitted('update')).toContainEqual([
-				expect.objectContaining({ value: '={{ $json.foo }}' }),
-			]);
+			await waitFor(() =>
+				expect(emitted('update')).toContainEqual([
+					expect.objectContaining({ value: '={{ $json.foo }}' }),
+				]),
+			);
 		});
 	});
 
@@ -601,6 +621,134 @@ describe('ParameterInput.vue', () => {
 			expect(expressionEditor).toBeInTheDocument();
 			const expressionEditorInput = within(expressionEditor).getByRole('textbox');
 			await waitFor(() => expect(expressionEditorInput).not.toHaveFocus());
+		});
+	});
+
+	describe('debounced input', () => {
+		test('should debounce text input and emit update event only once', async () => {
+			const { container, emitted } = renderComponent({
+				props: {
+					path: 'textField',
+					parameter: {
+						displayName: 'Text Field',
+						name: 'textField',
+						type: 'string',
+					},
+					modelValue: '',
+				},
+			});
+
+			const input = container.querySelector('input') as HTMLInputElement;
+			expect(input).toBeInTheDocument();
+
+			await userEvent.click(input);
+
+			await userEvent.type(input, 'h');
+			await userEvent.type(input, 'e');
+			await userEvent.type(input, 'l');
+			await userEvent.type(input, 'l');
+			await userEvent.type(input, 'o');
+			// by now the update event should not have been emitted because of debouncing
+			expect(emitted('update')).not.toContainEqual([expect.objectContaining({ value: 'hello' })]);
+
+			// Now the update event should have been emitted
+			await waitFor(() => {
+				const updateEvents = emitted('update');
+				expect(updateEvents).toBeDefined();
+				expect(updateEvents.length).toBeLessThan(5);
+				expect(updateEvents).toContainEqual([expect.objectContaining({ value: 'hello' })]);
+			});
+		});
+	});
+
+	describe('data mapper', () => {
+		const workflow = createTestWorkflowObject({
+			nodes: [createTestNode({ name: 'n0' }), createTestNode({ name: 'n1' })],
+			connections: {
+				n1: {
+					[NodeConnectionTypes.Main]: [[{ node: 'n0', index: 0, type: NodeConnectionTypes.Main }]],
+				},
+			},
+		});
+		const ctx = createTestExpressionLocalResolveContext({
+			workflow,
+			nodeName: 'n0',
+			inputNode: { name: 'n1', runIndex: 0, branchIndex: 0 },
+		});
+
+		it('should render mapper when the current value is empty', async () => {
+			const rendered = renderComponent({
+				global: { provide: { [ExpressionLocalResolveContextSymbol]: ctx } },
+				props: {
+					path: 'name',
+					parameter: createTestNodeProperties(),
+					modelValue: '',
+				},
+			});
+
+			await fireEvent.focusIn(rendered.container.querySelector('.parameter-input')!);
+
+			expect(rendered.queryByTestId('ndv-input-panel')).toBeInTheDocument();
+		});
+
+		it('should render mapper when editor type is specified in the parameter', async () => {
+			const rendered = renderComponent({
+				global: { provide: { [ExpressionLocalResolveContextSymbol]: ctx } },
+				props: {
+					path: 'name',
+					parameter: createTestNodeProperties({ typeOptions: { editor: 'sqlEditor' } }),
+					modelValue: 'SELECT 1;',
+				},
+			});
+
+			await fireEvent.focusIn(rendered.container.querySelector('.parameter-input')!);
+
+			expect(rendered.queryByTestId('ndv-input-panel')).toBeInTheDocument();
+		});
+
+		it('should render mapper when the current value is an expression', async () => {
+			const rendered = renderComponent({
+				global: { provide: { [ExpressionLocalResolveContextSymbol]: ctx } },
+				props: {
+					path: 'name',
+					parameter: createTestNodeProperties(),
+					modelValue: '={{$today}}',
+				},
+			});
+
+			await fireEvent.focusIn(rendered.container.querySelector('.parameter-input')!);
+
+			expect(rendered.queryByTestId('ndv-input-panel')).toBeInTheDocument();
+		});
+
+		it('should not render mapper if given node property is a node setting', async () => {
+			const rendered = renderComponent({
+				global: { provide: { [ExpressionLocalResolveContextSymbol]: ctx } },
+				props: {
+					path: 'name',
+					parameter: createTestNodeProperties({ isNodeSetting: true }),
+					modelValue: '',
+				},
+			});
+
+			await fireEvent.focusIn(rendered.container.querySelector('.parameter-input')!);
+
+			expect(rendered.queryByTestId('ndv-input-panel')).not.toBeInTheDocument();
+		});
+
+		it('should not render mapper if given node property has datetime type', async () => {
+			const rendered = renderComponent({
+				global: { provide: { [ExpressionLocalResolveContextSymbol]: ctx } },
+				props: {
+					path: 'name',
+					parameter: createTestNodeProperties({ type: 'dateTime' }),
+					modelValue: '',
+				},
+			});
+
+			await fireEvent.focusIn(rendered.container.querySelector('.parameter-input')!);
+
+			expect(rendered.queryByTestId('ndv-input-panel')).not.toBeInTheDocument();
 		});
 	});
 });

@@ -60,6 +60,7 @@ export interface FrontendSettings {
 	urlBaseEditor: string;
 	versionCli: string;
 	nodeJsVersion: string;
+	nodeEnv: string | undefined;
 	concurrency: number;
 	isNativePythonRunnerEnabled: boolean;
 	authCookie: {
@@ -84,7 +85,6 @@ export interface FrontendSettings {
 	};
 	dataTables: {
 		maxSize: number;
-		warningThreshold: number;
 	};
 	personalizationSurveyEnabled: boolean;
 	defaultLocale: string;
