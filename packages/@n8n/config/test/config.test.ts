@@ -102,6 +102,7 @@ describe('GlobalConfig', () => {
 		},
 		credentials: {
 			defaultName: 'My credentials',
+			disableSharing: false,
 			overwrite: {
 				data: '{}',
 				endpoint: '',
@@ -175,6 +176,8 @@ describe('GlobalConfig', () => {
 			defaultName: 'My workflow',
 			callerPolicyDefaultOption: 'workflowsFromSameOwner',
 			activationBatchSize: 1,
+			disableSharing: false,
+			minScheduleIntervalSeconds: 300,
 		},
 		endpoints: {
 			metrics: {

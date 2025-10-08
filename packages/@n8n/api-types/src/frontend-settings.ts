@@ -50,6 +50,7 @@ export interface FrontendSettings {
 	executionTimeout: number;
 	maxExecutionTimeout: number;
 	workflowCallerPolicyDefaultOption: WorkflowSettings.CallerPolicy;
+	minScheduleIntervalSeconds: number;
 	oauthCallbackUrls: {
 		oauth1: string;
 		oauth2: string;
@@ -212,6 +213,8 @@ export interface FrontendSettings {
 	/** Backend modules that were initialized during startup. */
 	activeModules: string[];
 	envFeatureFlags: N8nEnvFeatFlags;
+	/** Whether credential sharing is disabled */
+	disableSharing?: boolean;
 }
 
 export type FrontendModuleSettings = {

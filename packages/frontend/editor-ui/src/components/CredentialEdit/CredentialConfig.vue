@@ -30,17 +30,11 @@ import CopyInput from '../CopyInput.vue';
 import CredentialInputs from './CredentialInputs.vue';
 import GoogleAuthButton from './GoogleAuthButton.vue';
 import OauthButton from './OauthButton.vue';
-import { useAssistantStore } from '@/features/assistant/assistant.store';
+import { useAssistantStore } from '@/stores/assistant.store';
+import InlineAskAssistantButton from '@n8n/design-system/components/InlineAskAssistantButton/InlineAskAssistantButton.vue';
+import { useSettingsStore } from '@/stores/settings.store';
 import FreeAiCreditsCallout from '@/components/FreeAiCreditsCallout.vue';
 
-import {
-	N8nInlineAskAssistantButton,
-	N8nCallout,
-	N8nInfoTip,
-	N8nLink,
-	N8nNotice,
-	N8nText,
-} from '@n8n/design-system';
 type Props = {
 	mode: string;
 	credentialType: ICredentialType;
@@ -82,6 +76,7 @@ const rootStore = useRootStore();
 const uiStore = useUIStore();
 const workflowsStore = useWorkflowsStore();
 const assistantStore = useAssistantStore();
+const settingsStore = useSettingsStore();
 
 const i18n = useI18n();
 const telemetry = useTelemetry();
@@ -323,10 +318,7 @@ watch(showOAuthSuccessBanner, (newValue, oldValue) => {
 					:class="$style.askAssistantButton"
 					data-test-id="credential-edit-ask-assistant-button"
 				>
-					<N8nInlineAskAssistantButton
-						:asked="assistantAlreadyAsked"
-						@click="onAskAssistantClick"
-					/>
+					<InlineAskAssistantButton :asked="assistantAlreadyAsked" @click="onAskAssistantClick" />
 					<span>for setup instructions</span>
 				</div>
 

@@ -1,9 +1,4 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
-import {
-	STARTING_NODES,
-	WORKFLOW_REACTIVATE_INITIAL_TIMEOUT,
-	WORKFLOW_REACTIVATE_MAX_TIMEOUT,
-} from '@/constants';
 import { Logger } from '@n8n/backend-common';
 import { WorkflowsConfig } from '@n8n/config';
 import type { WorkflowEntity, IWorkflowDb } from '@n8n/db';
@@ -34,6 +29,7 @@ import type {
 	INodeType,
 	WorkflowId,
 } from 'n8n-workflow';
+
 import {
 	Workflow,
 	WorkflowActivationError,
@@ -45,6 +41,12 @@ import { strict } from 'node:assert';
 
 import { ActivationErrorsService } from '@/activation-errors.service';
 import { ActiveExecutions } from '@/active-executions';
+import {
+	STARTING_NODES,
+	WORKFLOW_REACTIVATE_INITIAL_TIMEOUT,
+	WORKFLOW_REACTIVATE_MAX_TIMEOUT,
+} from '@/constants';
+import { ScheduleValidationService } from 'n8n-core/dist/validation/schedule-validation.service';
 import { executeErrorWorkflow } from '@/execution-lifecycle/execute-error-workflow';
 import { ExecutionService } from '@/executions/execution.service';
 import { ExternalHooks } from '@/external-hooks';
@@ -88,6 +90,7 @@ export class ActiveWorkflowManager {
 		private readonly publisher: Publisher,
 		private readonly workflowsConfig: WorkflowsConfig,
 		private readonly push: Push,
+		private readonly scheduleValidationService: ScheduleValidationService,
 	) {
 		this.logger = this.logger.scoped(['workflow-activation']);
 	}
@@ -195,10 +198,7 @@ export class ActiveWorkflowManager {
 				await this.webhookService.storeWebhook(webhook);
 				await this.webhookService.createWebhookIfNotExists(workflow, webhookData, mode, activation);
 			} catch (error) {
-				if (
-					['init', 'leadershipChange'].includes(activation) &&
-					error.name === 'QueryFailedError'
-				) {
+				if (activation === 'init' && error.name === 'QueryFailedError') {
 					// n8n does not remove the registered webhooks on exit.
 					// This means that further initializations will always fail
 					// when inserting to database. This is why we ignore this error
@@ -267,7 +267,7 @@ export class ActiveWorkflowManager {
 
 		const mode = 'internal';
 
-		const additionalData = await WorkflowExecuteAdditionalData.getBase({ workflowId: workflow.id });
+		const additionalData = await WorkflowExecuteAdditionalData.getBase();
 
 		const webhooks = WebhookHelpers.getWorkflowWebhooks(workflow, additionalData, undefined, true);
 
@@ -597,9 +597,10 @@ export class ActiveWorkflowManager {
 				);
 			}
 
-			const additionalData = await WorkflowExecuteAdditionalData.getBase({
-				workflowId: workflow.id,
-			});
+			// Validate Schedule Trigger intervals before activation
+			this.validateScheduleTriggers(workflow);
+
+			const additionalData = await WorkflowExecuteAdditionalData.getBase();
 
 			if (shouldAddWebhooks) {
 				added.webhooks = await this.addWebhooks(
@@ -653,10 +654,7 @@ export class ActiveWorkflowManager {
 	handleDisplayWorkflowActivationError({
 		workflowId,
 		errorMessage,
-	}: {
-		workflowId: string;
-		errorMessage: string;
-	}) {
+	}: { workflowId: string; errorMessage: string }) {
 		this.push.broadcast({
 			type: 'workflowFailedToActivate',
 			data: { workflowId, errorMessage },
@@ -980,7 +978,9 @@ export class ActiveWorkflowManager {
 		// to prevent issues with users upgrading from a version < 1.15, where the webhook entity
 		// was cleared on shutdown to anything past 1.28.0, where we stopped populating it on init,
 		// causing all webhooks to break
-		if (['init', 'leadershipChange'].includes(activationMode)) return true;
+		if (activationMode === 'init') return true;
+
+		if (activationMode === 'leadershipChange') return false;
 
 		return this.instanceSettings.isLeader; // 'update' or 'activate'
 	}
@@ -993,5 +993,40 @@ export class ActiveWorkflowManager {
 	 */
 	shouldAddTriggersAndPollers() {
 		return this.instanceSettings.isLeader;
+	}
+
+	/**
+	 * Validate all Schedule Trigger nodes in a workflow against the minimum interval
+	 */
+	private validateScheduleTriggers(workflow: Workflow): void {
+		const scheduleNodes = Object.values(workflow.nodes).filter(
+			(node: INode) => node.type === 'n8n-nodes-base.scheduleTrigger',
+		);
+
+		if (scheduleNodes.length === 0) return;
+
+		for (const node of scheduleNodes) {
+			if (!node.parameters?.rule || typeof node.parameters.rule !== 'object') {
+				continue; // No schedule configured
+			}
+
+			const rule = node.parameters.rule as any;
+			const intervals = rule.interval;
+
+			if (!Array.isArray(intervals)) {
+				continue;
+			}
+
+			for (const interval of intervals) {
+				try {
+					this.scheduleValidationService.validateScheduleInterval(interval);
+				} catch (error) {
+					throw new WorkflowActivationError(`Schedule Trigger "${node.name}": ${error.message}`, {
+						level: 'warning',
+						node,
+					});
+				}
+			}
+		}
 	}
 }
